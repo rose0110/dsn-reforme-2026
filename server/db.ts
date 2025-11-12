@@ -1,6 +1,6 @@
 import { eq } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/mysql2";
-import { InsertUser, users } from "../drizzle/schema";
+import { InsertUser, users, analyses, InsertAnalyse, salaries, InsertSalarie } from "../drizzle/schema";
 import { ENV } from './_core/env';
 
 let _db: ReturnType<typeof drizzle> | null = null;
@@ -89,4 +89,42 @@ export async function getUserByOpenId(openId: string) {
   return result.length > 0 ? result[0] : undefined;
 }
 
-// TODO: add feature queries here as your schema grows.
+// Fonctions pour les analyses DSN
+export async function createAnalyse(analyse: InsertAnalyse) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  const result = await db.insert(analyses).values(analyse);
+  return result[0].insertId;
+}
+
+export async function getAnalysesByUserId(userId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(analyses).where(eq(analyses.userId, userId));
+}
+
+export async function getAnalyseById(id: number) {
+  const db = await getDb();
+  if (!db) return undefined;
+  
+  const result = await db.select().from(analyses).where(eq(analyses.id, id)).limit(1);
+  return result.length > 0 ? result[0] : undefined;
+}
+
+// Fonctions pour les salariés
+export async function createSalaries(salariesData: InsertSalarie[]) {
+  const db = await getDb();
+  if (!db) throw new Error("Database not available");
+  
+  if (salariesData.length === 0) return;
+  await db.insert(salaries).values(salariesData);
+}
+
+export async function getSalariesByAnalyseId(analyseId: number) {
+  const db = await getDb();
+  if (!db) return [];
+  
+  return await db.select().from(salaries).where(eq(salaries.analyseId, analyseId));
+}
