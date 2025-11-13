@@ -511,6 +511,17 @@ export default function Home() {
                           },
                         };
 
+                        // Creer les donnees mensuelles pour le rapport
+                        const monthlyDataForReport = dsnDataList.map(dsn => {
+                          const total2025 = dsn.salaries.reduce((sum, s) => sum + s.totalReductions, 0);
+                          const total2026 = dsn.salaries.reduce((sum, s) => sum + s.reduction2026, 0);
+                          return {
+                            month: dsn.periode,
+                            reductions2025: total2025,
+                            reductions2026: total2026,
+                          };
+                        });
+
                         const reportData = {
                           entreprise: entrepriseInfo,
                           nombreMois: dsnDataList.length,
@@ -523,7 +534,7 @@ export default function Home() {
                           top10Salaries: top10.map(s => ({
                             nomSalarie: s.nomSalarie,
                             prenomSalarie: '',
-                            // Appliquer la projection aux montants des salariés
+                            // Appliquer la projection aux montants des salaries
                             remunerationBrute: s.remunerationBrute * projectionFactor,
                             smicReference: s.smicReference * projectionFactor,
                             reductionSS: s.reductionGenerale * projectionFactor,
@@ -536,6 +547,7 @@ export default function Home() {
                           })),
                           periodeDebut: dsnDataList[0]?.periode || '',
                           periodeFin: dsnDataList[dsnDataList.length - 1]?.periode || '',
+                          monthlyData: monthlyDataForReport,
                         };
 
                         // Appeler la procédure tRPC

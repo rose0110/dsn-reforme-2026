@@ -86,6 +86,11 @@ export const appRouter = router({
         })),
         periodeDebut: z.string(),
         periodeFin: z.string(),
+        monthlyData: z.array(z.object({
+          month: z.string(),
+          reductions2025: z.number(),
+          reductions2026: z.number(),
+        })).optional(),
       }))
       .mutation(async ({ input }) => {
         const { generateReport } = await import('./reportGenerator');
