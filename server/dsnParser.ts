@@ -54,10 +54,10 @@ async function fetchEntrepriseName(siren: string): Promise<string | null> {
       return null;
     }
     
-    const data = await response.json() as { results?: Array<{ denomination?: string }> };
+    const data = await response.json() as { results?: Array<{ nom_raison_sociale?: string }> };
     
-    if (data.results && data.results.length > 0 && data.results[0].denomination) {
-      return data.results[0].denomination;
+    if (data.results && data.results.length > 0 && data.results[0].nom_raison_sociale) {
+      return data.results[0].nom_raison_sociale;
     }
     
     return null;
