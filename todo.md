@@ -191,3 +191,9 @@ Créer un outil qui extrait les données DSN et les affiche par onglet (un ongle
 - [x] Appliquer le facteur de projection au top 10 salariés
 - [x] Intégrer les graphiques comme images dans le document Word
 - [ ] Tester la génération avec projection
+
+### Phase 5.6 : Corrections finales du rapport Word
+- [ ] Ajouter le graphique en courbe (évolution mois par mois) dans le rapport
+- [ ] Corriger l'extraction de la raison sociale (affiche "1597" au lieu du nom)
+- [ ] Corriger l'extraction de l'adresse (affiche "Non renseignée" alors qu'elle existe)
+- [ ] Tester avec les fichiers DSN réels

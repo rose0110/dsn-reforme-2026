@@ -197,8 +197,8 @@ export function parseDSN(content: string): DSNParseResult {
       raisonSociale = value;
     }
     
-    // Adresse - Voie (S21.G00.06.007.001)
-    if (rubrique === 'S21.G00.06.007.001') {
+    // Adresse - Voie (S21.G00.06.007.001 ou S21.G00.06.004)
+    if (rubrique === 'S21.G00.06.007.001' || rubrique === 'S21.G00.06.004') {
       adresseVoie = value;
     }
     
@@ -207,13 +207,13 @@ export function parseDSN(content: string): DSNParseResult {
       adresseComplement = value;
     }
     
-    // Adresse - Code postal (S21.G00.06.007.003)
-    if (rubrique === 'S21.G00.06.007.003') {
+    // Adresse - Code postal (S21.G00.06.007.003 ou S21.G00.06.005)
+    if (rubrique === 'S21.G00.06.007.003' || rubrique === 'S21.G00.06.005') {
       adresseCodePostal = value;
     }
     
-    // Adresse - Ville (S21.G00.06.007.004)
-    if (rubrique === 'S21.G00.06.007.004') {
+    // Adresse - Ville (S21.G00.06.007.004 ou S21.G00.06.006)
+    if (rubrique === 'S21.G00.06.007.004' || rubrique === 'S21.G00.06.006') {
       adresseVille = value;
     }
     

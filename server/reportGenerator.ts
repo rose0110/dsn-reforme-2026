@@ -42,6 +42,67 @@ interface ReportData {
   top10Salaries: SalarieData[];
   periodeDebut: string;
   periodeFin: string;
+  monthlyData?: Array<{ month: string; reductions2025: number; reductions2026: number; }>;
+}
+
+async function generateLineChart(data: ReportData): Promise<Buffer> {
+  const width = 800;
+  const height = 400;
+  const chartJSNodeCanvas = new ChartJSNodeCanvas({ width, height });
+
+  const monthlyData = data.monthlyData || [];
+  const labels = monthlyData.map(d => d.month);
+  const reductions2025 = monthlyData.map(d => d.reductions2025);
+  const reductions2026 = monthlyData.map(d => d.reductions2026);
+
+  const configuration: ChartConfiguration = {
+    type: 'line',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: 'Réductions 2025',
+          data: reductions2025,
+          borderColor: 'rgb(59, 130, 246)',
+          backgroundColor: 'rgba(59, 130, 246, 0.1)',
+          borderWidth: 3,
+          tension: 0.4,
+        },
+        {
+          label: 'Réductions 2026',
+          data: reductions2026,
+          borderColor: 'rgb(34, 197, 94)',
+          backgroundColor: 'rgba(34, 197, 94, 0.1)',
+          borderWidth: 3,
+          tension: 0.4,
+        },
+      ],
+    },
+    options: {
+      responsive: false,
+      plugins: {
+        title: {
+          display: true,
+          text: 'Évolution Mois par Mois - Réductions 2025 vs 2026',
+          font: { size: 18 },
+        },
+        legend: {
+          display: true,
+          position: 'bottom',
+        },
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: {
+            callback: (value) => `${value} €`,
+          },
+        },
+      },
+    },
+  };
+
+  return await chartJSNodeCanvas.renderToBuffer(configuration);
 }
 
 async function generateBarChart(data: ReportData): Promise<Buffer> {
@@ -93,8 +154,11 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
     ? `baisse de réduction de ${Math.abs(data.pourcentageVariation).toFixed(1)}%`
     : `hausse de réduction de ${Math.abs(data.pourcentageVariation).toFixed(1)}%`;
 
-  // Générer le graphique
-  const chartImage = await generateBarChart(data);
+  // Générer les graphiques
+  const barChartImage = await generateBarChart(data);
+  const lineChartImage = data.monthlyData && data.monthlyData.length > 0 
+    ? await generateLineChart(data) 
+    : null;
 
   const doc = new Document({
     sections: [{
@@ -230,16 +294,20 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
           spacing: { after: 400 },
         }),
 
-        // Section 4 : Graphique
+        // Section 4 : Graphiques
         new Paragraph({
-          text: "Graphique Comparatif",
+          text: "Graphiques Comparatifs",
           heading: HeadingLevel.HEADING_2,
           spacing: { before: 400, after: 200 },
         }),
         new Paragraph({
+          children: [new TextRun({ text: "Comparaison Globale", bold: true })],
+          spacing: { before: 200, after: 100 },
+        }),
+        new Paragraph({
           children: [
             new ImageRun({
-              data: chartImage,
+              data: barChartImage,
               transformation: {
                 width: 600,
                 height: 300,
@@ -250,6 +318,26 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
           alignment: AlignmentType.CENTER,
           spacing: { after: 400 },
         }),
+        ...(lineChartImage ? [
+          new Paragraph({
+            children: [new TextRun({ text: "Évolution Mensuelle", bold: true })],
+            spacing: { before: 200, after: 100 },
+          }),
+          new Paragraph({
+            children: [
+              new ImageRun({
+                data: lineChartImage,
+                transformation: {
+                  width: 600,
+                  height: 300,
+                },
+                type: 'png',
+              } as any),
+            ],
+            alignment: AlignmentType.CENTER,
+            spacing: { after: 400 },
+          }),
+        ] : []),
 
         // Section 5 : Top 10 Salariés
         new Paragraph({
