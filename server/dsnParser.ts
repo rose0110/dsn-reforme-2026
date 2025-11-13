@@ -218,10 +218,8 @@ export async function parseDSN(content: string): Promise<DSNParseResult> {
       codeApe = value;
     }
     
-    // Raison sociale (S10.G00.01.003 - déclarant principal)
-    if (rubrique === 'S10.G00.01.003') {
-      raisonSociale = value;
-    }
+    // Raison sociale : sera récupérée via l'API (S10.G00.01.003 est le déclarant, pas l'entreprise)
+    // Ne pas extraire S10.G00.01.003
     
     // Adresse - Voie (S21.G00.06.007.001 ou S21.G00.06.004)
     if (rubrique === 'S21.G00.06.007.001' || rubrique === 'S21.G00.06.004') {
@@ -423,8 +421,8 @@ export async function parseDSN(content: string): Promise<DSNParseResult> {
   // Construire l'objet entreprise
   let finalRaisonSociale = raisonSociale;
   
-  // Si la raison sociale n'a pas ete trouvee, essayer de la recuperer via l'API
-  if (siren && !finalRaisonSociale) {
+  // Toujours appeler l'API pour obtenir le vrai nom de l'entreprise
+  if (siren) {
     const apiName = await fetchEntrepriseName(siren);
     if (apiName) {
       finalRaisonSociale = apiName;
