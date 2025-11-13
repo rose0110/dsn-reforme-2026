@@ -192,8 +192,8 @@ export function parseDSN(content: string): DSNParseResult {
       codeApe = value;
     }
     
-    // Raison sociale (S21.G00.06.015)
-    if (rubrique === 'S21.G00.06.015') {
+    // Raison sociale (S10.G00.01.003 - déclarant principal)
+    if (rubrique === 'S10.G00.01.003') {
       raisonSociale = value;
     }
     
