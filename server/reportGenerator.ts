@@ -45,6 +45,15 @@ interface ReportData {
   monthlyData?: Array<{ month: string; reductions2025: number; reductions2026: number; }>;
 }
 
+/**
+ * Formate un montant au format français (virgule + espace pour milliers)
+ * @param amount Montant à formater
+ * @returns Montant formaté (ex: "1 234,56")
+ */
+function formatMontantFR(amount: number): string {
+  return amount.toLocaleString('fr-FR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 async function generateLineChart(data: ReportData): Promise<Buffer> {
   const width = 800;
   const height = 400;
@@ -260,14 +269,14 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
         new Paragraph({
           children: [
             new TextRun({ text: "Total Réductions 2025 : ", bold: true }),
-            new TextRun(`${data.totalReductions2025.toFixed(2)} €`),
+            new TextRun(`${formatMontantFR(data.totalReductions2025)} €`),
           ],
           spacing: { after: 100 },
         }),
         new Paragraph({
           children: [
             new TextRun({ text: "Total Réductions 2026 : ", bold: true }),
-            new TextRun(`${data.totalReductions2026.toFixed(2)} €`),
+            new TextRun(`${formatMontantFR(data.totalReductions2026)} €`),
           ],
           spacing: { after: 100 },
         }),
@@ -275,7 +284,7 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
           children: [
             new TextRun({ text: "Impact total : ", bold: true }),
             new TextRun({
-              text: `${data.difference.toFixed(2)} €`,
+              text: `${formatMontantFR(data.difference)} €`,
               color: isNegative ? "FF0000" : "00FF00",
               bold: true,
             }),
@@ -368,9 +377,9 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
                   new TableCell({ children: [new Paragraph((index + 1).toString())] }),
                   new TableCell({ children: [new Paragraph(salarie.nomSalarie)] }),
                   new TableCell({ children: [new Paragraph(salarie.prenomSalarie)] }),
-                  new TableCell({ children: [new Paragraph(`${salarie.totalReductions.toFixed(2)} €`)] }),
-                  new TableCell({ children: [new Paragraph(`${salarie.reduction2026.toFixed(2)} €`)] }),
-                  new TableCell({ children: [new Paragraph(`${salarie.difference2026.toFixed(2)} €`)] }),
+                  new TableCell({ children: [new Paragraph(`${formatMontantFR(salarie.totalReductions)} €`)] }),
+                  new TableCell({ children: [new Paragraph(`${formatMontantFR(salarie.reduction2026)} €`)] }),
+                  new TableCell({ children: [new Paragraph(`${formatMontantFR(salarie.difference2026)} €`)] }),
                 ],
               })
             ),
@@ -385,8 +394,8 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
         }),
         new Paragraph({
           text: isNegative
-            ? `Votre entreprise subira une ${impactText}, soit un manque à gagner de ${Math.abs(data.difference).toFixed(2)} € ${data.nombreMois < 12 ? 'sur l\'année (projection)' : 'par an'}. Nous vous recommandons de prévoir cet impact dans votre budget prévisionnel 2026.`
-            : `Votre entreprise bénéficiera d'une ${impactText}, soit un gain de ${Math.abs(data.difference).toFixed(2)} € ${data.nombreMois < 12 ? 'sur l\'année (projection)' : 'par an'}. Cette amélioration pourra être intégrée dans votre budget prévisionnel 2026.`,
+            ? `Votre entreprise subira une ${impactText}, soit un manque à gagner de ${formatMontantFR(Math.abs(data.difference))} € ${data.nombreMois < 12 ? 'sur l\'année (projection)' : 'par an'}. Nous vous recommandons de prévoir cet impact dans votre budget prévisionnel 2026.`
+            : `Votre entreprise bénéficiera d'une ${impactText}, soit un gain de ${formatMontantFR(Math.abs(data.difference))} € ${data.nombreMois < 12 ? 'sur l\'année (projection)' : 'par an'}. Cette amélioration pourra être intégrée dans votre budget prévisionnel 2026.`,
           spacing: { after: 200 },
         }),
       ],
