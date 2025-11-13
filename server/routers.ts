@@ -23,8 +23,8 @@ export const appRouter = router({
       .input(z.object({
         contenuDSN: z.string(),
       }))
-      .mutation(({ input }) => {
-        const result = parseDSN(input.contenuDSN);
+      .mutation(async ({ input }) => {
+        const result = await parseDSN(input.contenuDSN);
         
         const salaries = Array.from(result.salaries.values()).map(s => ({
           nomSalarie: s.nomSalarie,

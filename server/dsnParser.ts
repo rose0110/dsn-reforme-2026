@@ -42,6 +42,32 @@ export interface DSNParseResult {
 }
 
 /**
+ * Récupère le nom de l'entreprise via l'API Recherche d'Entreprises
+ * @param siren SIREN de l'entreprise
+ * @returns Nom de l'entreprise ou null si non trouvé
+ */
+async function fetchEntrepriseName(siren: string): Promise<string | null> {
+  try {
+    const response = await fetch(`https://recherche-entreprises.api.gouv.fr/search?q=${siren}`);
+    if (!response.ok) {
+      console.warn(`[API] Erreur lors de la recherche du SIREN ${siren}: ${response.status}`);
+      return null;
+    }
+    
+    const data = await response.json() as { results?: Array<{ denomination?: string }> };
+    
+    if (data.results && data.results.length > 0 && data.results[0].denomination) {
+      return data.results[0].denomination;
+    }
+    
+    return null;
+  } catch (error) {
+    console.warn(`[API] Exception lors de la recherche du SIREN ${siren}:`, error);
+    return null;
+  }
+}
+
+/**
  * Calcule la réduction RGDU 2026
  * @param remunerationBrute Rémunération brute en centimes
  * @param smicReference SMIC de référence en centimes
@@ -125,7 +151,7 @@ function toEuroCentimes(value: string): number {
 /**
  * Parse le contenu d'un fichier DSN
  */
-export function parseDSN(content: string): DSNParseResult {
+export async function parseDSN(content: string): Promise<DSNParseResult> {
   const lines = content.split('\n');
   const salaries = new Map<string, SalarieData>();
   
@@ -395,11 +421,21 @@ export function parseDSN(content: string): DSNParseResult {
   }
   
   // Construire l'objet entreprise
+  let finalRaisonSociale = raisonSociale;
+  
+  // Si la raison sociale n'a pas ete trouvee, essayer de la recuperer via l'API
+  if (siren && !finalRaisonSociale) {
+    const apiName = await fetchEntrepriseName(siren);
+    if (apiName) {
+      finalRaisonSociale = apiName;
+    }
+  }
+  
   const entreprise: EntrepriseInfo | null = siren ? {
     siren,
     nicSiege,
     siret: siren + nicSiege,
-    raisonSociale,
+    raisonSociale: finalRaisonSociale,
     codeApe,
     adresse: {
       voie: adresseVoie,
