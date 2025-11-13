@@ -1,4 +1,6 @@
-import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, Table, TableRow, TableCell, WidthType, BorderStyle } from 'docx';
+import { Document, Packer, Paragraph, TextRun, HeadingLevel, AlignmentType, Table, TableRow, TableCell, WidthType, ImageRun } from 'docx';
+import { ChartJSNodeCanvas } from 'chartjs-node-canvas';
+import { ChartConfiguration } from 'chart.js';
 
 interface SalarieData {
   nomSalarie: string;
@@ -42,11 +44,57 @@ interface ReportData {
   periodeFin: string;
 }
 
+async function generateBarChart(data: ReportData): Promise<Buffer> {
+  const width = 800;
+  const height = 400;
+  const chartJSNodeCanvas = new ChartJSNodeCanvas({ width, height });
+
+  const configuration: ChartConfiguration = {
+    type: 'bar',
+    data: {
+      labels: ['Réductions 2025', 'Réductions 2026'],
+      datasets: [{
+        label: 'Montant (€)',
+        data: [data.totalReductions2025, data.totalReductions2026],
+        backgroundColor: ['rgba(59, 130, 246, 0.7)', 'rgba(34, 197, 94, 0.7)'],
+        borderColor: ['rgb(59, 130, 246)', 'rgb(34, 197, 94)'],
+        borderWidth: 2,
+      }],
+    },
+    options: {
+      responsive: false,
+      plugins: {
+        title: {
+          display: true,
+          text: 'Comparaison Réductions 2025 vs 2026',
+          font: { size: 18 },
+        },
+        legend: {
+          display: false,
+        },
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          ticks: {
+            callback: (value) => `${value} €`,
+          },
+        },
+      },
+    },
+  };
+
+  return await chartJSNodeCanvas.renderToBuffer(configuration);
+}
+
 export async function generateReport(data: ReportData): Promise<Buffer> {
   const isNegative = data.difference < 0;
   const impactText = isNegative 
     ? `baisse de réduction de ${Math.abs(data.pourcentageVariation).toFixed(1)}%`
     : `hausse de réduction de ${Math.abs(data.pourcentageVariation).toFixed(1)}%`;
+
+  // Générer le graphique
+  const chartImage = await generateBarChart(data);
 
   const doc = new Document({
     sections: [{
@@ -129,6 +177,15 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
           ],
           spacing: { after: 100 },
         }),
+        ...(data.nombreMois < 12 ? [
+          new Paragraph({
+            children: [
+              new TextRun({ text: "⚠️ Projection annuelle : ", bold: true, color: "FF6600" }),
+              new TextRun({ text: "Les montants ci-dessous sont projetés sur 12 mois", color: "FF6600" }),
+            ],
+            spacing: { after: 100 },
+          }),
+        ] : []),
         new Paragraph({
           children: [
             new TextRun({ text: "Nombre de salariés : ", bold: true }),
@@ -173,7 +230,28 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
           spacing: { after: 400 },
         }),
 
-        // Section 4 : Top 10 Salariés
+        // Section 4 : Graphique
+        new Paragraph({
+          text: "Graphique Comparatif",
+          heading: HeadingLevel.HEADING_2,
+          spacing: { before: 400, after: 200 },
+        }),
+        new Paragraph({
+          children: [
+            new ImageRun({
+              data: chartImage,
+              transformation: {
+                width: 600,
+                height: 300,
+              },
+              type: 'png',
+            } as any),
+          ],
+          alignment: AlignmentType.CENTER,
+          spacing: { after: 400 },
+        }),
+
+        // Section 5 : Top 10 Salariés
         new Paragraph({
           text: "Top 10 Salariés les Plus Impactés",
           heading: HeadingLevel.HEADING_2,
@@ -211,7 +289,7 @@ export async function generateReport(data: ReportData): Promise<Buffer> {
           ],
         }),
 
-        // Section 5 : Conclusion
+        // Section 6 : Conclusion
         new Paragraph({
           text: "Conclusion et Recommandations",
           heading: HeadingLevel.HEADING_2,

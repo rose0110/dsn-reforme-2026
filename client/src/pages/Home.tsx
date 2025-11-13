@@ -488,7 +488,10 @@ export default function Home() {
                   <Button
                     onClick={async () => {
                       try {
-                        // Préparer les données pour le rapport
+                        // Calculer le facteur de projection (12 mois / nombre de mois uploadés)
+                        const projectionFactor = 12 / dsnDataList.length;
+                        
+                        // Préparer les données pour le rapport (avec projection)
                         const top10 = [...allSalaries]
                           .sort((a, b) => Math.abs(b.difference2026) - Math.abs(a.difference2026))
                           .slice(0, 10);
@@ -512,22 +515,24 @@ export default function Home() {
                           entreprise: entrepriseInfo,
                           nombreMois: dsnDataList.length,
                           nombreSalaries: allSalaries.length,
-                          totalReductions2025: displayTotaux.totalReductions,
-                          totalReductions2026: displayTotaux.reduction2026,
-                          difference: displayTotaux.difference2026,
+                          // Appliquer la projection sur 12 mois
+                          totalReductions2025: displayTotaux.totalReductions * projectionFactor,
+                          totalReductions2026: displayTotaux.reduction2026 * projectionFactor,
+                          difference: displayTotaux.difference2026 * projectionFactor,
                           pourcentageVariation: analytics.percentageChange,
                           top10Salaries: top10.map(s => ({
                             nomSalarie: s.nomSalarie,
                             prenomSalarie: '',
-                            remunerationBrute: s.remunerationBrute,
-                            smicReference: s.smicReference,
-                            reductionSS: s.reductionGenerale,
-                            reductionRetraite: s.reductionRetraiteComp,
-                            reductionMaladie: s.reductionMaladie,
-                            reductionAF: s.reductionAllocationsFamiliales,
-                            totalReductions: s.totalReductions,
-                            reduction2026: s.reduction2026,
-                            difference2026: s.difference2026,
+                            // Appliquer la projection aux montants des salariés
+                            remunerationBrute: s.remunerationBrute * projectionFactor,
+                            smicReference: s.smicReference * projectionFactor,
+                            reductionSS: s.reductionGenerale * projectionFactor,
+                            reductionRetraite: s.reductionRetraiteComp * projectionFactor,
+                            reductionMaladie: s.reductionMaladie * projectionFactor,
+                            reductionAF: s.reductionAllocationsFamiliales * projectionFactor,
+                            totalReductions: s.totalReductions * projectionFactor,
+                            reduction2026: s.reduction2026 * projectionFactor,
+                            difference2026: s.difference2026 * projectionFactor,
                           })),
                           periodeDebut: dsnDataList[0]?.periode || '',
                           periodeFin: dsnDataList[dsnDataList.length - 1]?.periode || '',

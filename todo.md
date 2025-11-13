@@ -184,3 +184,10 @@ Créer un outil qui extrait les données DSN et les affiche par onglet (un ongle
 ### Phase 5.4 : Correction du hook useMutation
 - [x] Déplacer useMutation au niveau du composant
 - [x] Appeler mutateAsync dans le onClick
+
+### Phase 5.5 : Corrections du rapport Word
+- [x] Utiliser les données projetées sur 12 mois (pas les données réelles)
+- [x] Appliquer le facteur de projection aux montants (totalReductions2025, totalReductions2026, difference)
+- [x] Appliquer le facteur de projection au top 10 salariés
+- [x] Intégrer les graphiques comme images dans le document Word
+- [ ] Tester la génération avec projection
