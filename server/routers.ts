@@ -3,9 +3,9 @@ import { getSessionCookieOptions } from "./_core/cookies";
 import { systemRouter } from "./_core/systemRouter";
 import { publicProcedure, protectedProcedure, router } from "./_core/trpc";
 import { z } from "zod";
+import { parseDSN } from "./dsnParser";
 
 export const appRouter = router({
-    // if you need to use socket.io, read and register route in server/_core/index.ts, all api should start with '/api/' so that the gateway can route correctly
   system: systemRouter,
   auth: router({
     me: publicProcedure.query(opts => opts.ctx.user),
@@ -19,93 +19,80 @@ export const appRouter = router({
   }),
 
   dsn: router({
-    // Upload et analyse de fichiers DSN
-    analyser: protectedProcedure
+    extraire: publicProcedure
       .input(z.object({
-        fichiersDSN: z.array(z.string()), // Contenu des fichiers DSN
-        effectif: z.enum(["<50", ">=50"]),
+        contenuDSN: z.string(),
       }))
-      .mutation(async ({ ctx, input }) => {
-        const { parseDSN, aggregateDSNData } = await import('./dsnParser');
-        const { calculerImpactGlobal } = await import('./calculReforme');
-        const { createAnalyse, createSalaries } = await import('./db');
+      .mutation(({ input }) => {
+        const result = parseDSN(input.contenuDSN);
         
-        // Parser chaque fichier DSN
-        const dsnResults = input.fichiersDSN.map(content => parseDSN(content));
-        
-        // Agréger les données
-        const { salariesAggreges, tauxFNAL, periodeDebut, periodeFin } = aggregateDSNData(dsnResults);
-        
-        // Déterminer l'effectif
-        const effectifMoins50 = input.effectif === "<50";
-        
-        // Convertir la Map en Array pour le calcul
-        const salariesArray = Array.from(salariesAggreges.values());
-        
-        // Calculer l'impact
-        const impact = calculerImpactGlobal(salariesArray, effectifMoins50);
-        
-        // Sauvegarder l'analyse
-        const analyseId = await createAnalyse({
-          userId: ctx.user.id,
-          effectif: input.effectif,
-          nombreDsn: input.fichiersDSN.length,
-          periodeDebut: periodeDebut || undefined,
-          periodeFin: periodeFin || undefined,
-          totalEconomie2025: impact.totalEconomie2025,
-          totalEconomie2026: impact.totalEconomie2026,
-          impactTotal: impact.impactTotal,
-        });
-        
-        // Sauvegarder les détails des salariés
-        const salariesData = impact.salaries.map(s => ({
-          analyseId: Number(analyseId),
+        const salaries = Array.from(result.salaries.values()).map(s => ({
           nomSalarie: s.nomSalarie,
-          remunerationBrute: s.remunerationBrute,
-          smicReference: s.smicReference,
-          reductionGenerale: s.reductionGenerale,
-          reductionMaladie: s.reductionMaladie,
-          reductionAllocFam: s.reductionAllocFam,
-          totalReduction2025: s.totalReduction2025,
-          totalReduction2026: s.totalReduction2026,
-          impact: s.impact,
+          remunerationBrute: s.remunerationBrute / 100,
+          smicReference: s.smicReference / 100,
+          reductionGenerale: s.reductionGenerale / 100,
+          reductionRetraiteComp: s.reductionRetraiteComp / 100,
+          reductionMaladie: s.reductionMaladie / 100,
+          reductionAllocationsFamiliales: s.reductionAllocationsFamiliales / 100,
+          totalReductions: s.totalReductions / 100,
+          reduction2026: s.reduction2026 / 100,
+          difference2026: s.difference2026 / 100,
         }));
         
-        await createSalaries(salariesData);
-        
         return {
-          analyseId: Number(analyseId),
-          impact,
+          salaries,
+          tauxFNAL: result.tauxFNAL,
+          periode: result.periode,
+          nombreSalaries: result.nombreSalaries,
+          siren: result.entreprise?.siren || null,
         };
       }),
     
-    // Récupérer les analyses d'un utilisateur
-    mesAnalyses: protectedProcedure.query(async ({ ctx }) => {
-      const { getAnalysesByUserId } = await import('./db');
-      return await getAnalysesByUserId(ctx.user.id);
-    }),
-    
-    // Récupérer le détail d'une analyse
-    detailAnalyse: protectedProcedure
-      .input(z.object({ analyseId: z.number() }))
-      .query(async ({ ctx, input }) => {
-        const { getAnalyseById, getSalariesByAnalyseId } = await import('./db');
-        
-        const analyse = await getAnalyseById(input.analyseId);
-        if (!analyse) {
-          throw new Error("Analyse non trouvée");
-        }
-        
-        // Vérifier que l'utilisateur est propriétaire
-        if (analyse.userId !== ctx.user.id) {
-          throw new Error("Accès refusé");
-        }
-        
-        const salaries = await getSalariesByAnalyseId(input.analyseId);
+    genererRapport: publicProcedure
+      .input(z.object({
+        entreprise: z.object({
+          siren: z.string().nullable(),
+          nicSiege: z.string().nullable(),
+          siret: z.string().nullable(),
+          raisonSociale: z.string().nullable(),
+          codeAPE: z.string().nullable(),
+          adresse: z.object({
+            voie: z.string().nullable(),
+            complement: z.string().nullable(),
+            codePostal: z.string().nullable(),
+            ville: z.string().nullable(),
+            codePays: z.string().nullable(),
+          }),
+        }),
+        nombreMois: z.number(),
+        nombreSalaries: z.number(),
+        totalReductions2025: z.number(),
+        totalReductions2026: z.number(),
+        difference: z.number(),
+        pourcentageVariation: z.number(),
+        top10Salaries: z.array(z.object({
+          nomSalarie: z.string(),
+          prenomSalarie: z.string(),
+          remunerationBrute: z.number(),
+          smicReference: z.number(),
+          reductionSS: z.number(),
+          reductionRetraite: z.number(),
+          reductionMaladie: z.number(),
+          reductionAF: z.number(),
+          totalReductions: z.number(),
+          reduction2026: z.number(),
+          difference2026: z.number(),
+        })),
+        periodeDebut: z.string(),
+        periodeFin: z.string(),
+      }))
+      .mutation(async ({ input }) => {
+        const { generateReport } = await import('./reportGenerator');
+        const buffer = await generateReport(input);
         
         return {
-          analyse,
-          salaries,
+          success: true,
+          data: buffer.toString('base64'),
         };
       }),
   }),

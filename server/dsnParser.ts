@@ -1,30 +1,111 @@
 /**
  * Module de parsing des fichiers DSN (Déclaration Sociale Nominative)
- * Extrait les données nécessaires pour calculer l'impact de la réforme 2026
+ * Extrait les données de réduction des cotisations patronales
+ * 
+ * Format DSN réel : S21.G00.XX.YYY,'valeur'
  */
 
 export interface SalarieData {
   nomSalarie: string;
-  remunerationBrute: number; // En centimes
+  remunerationBrute: number; // En centimes - assiette de la réduction (S21.G00.81.003)
   smicReference: number; // En centimes
-  reductionGenerale: number; // En centimes
-  reductionMaladie: number; // En centimes
-  reductionAllocFam: number; // En centimes
+  reductionGenerale: number; // En centimes (code 018)
+  reductionRetraiteComp: number; // En centimes (code 106)
+  reductionMaladie: number; // En centimes (calculée à partir du code 075)
+  reductionAllocationsFamiliales: number; // En centimes (calculée à partir du code 074)
+  totalReductions: number; // En centimes = somme des 4 réductions
+  reduction2026: number; // En centimes - RGDU 2026 calculée
+  difference2026: number; // En centimes - Différence entre 2026 et 2025 (reduction2026 - totalReductions)
+}
+
+export interface EntrepriseInfo {
+  siren: string;              // S21.G00.06.001
+  nicSiege: string;           // S21.G00.06.002
+  siret: string;              // SIREN + NIC
+  raisonSociale: string;      // S21.G00.06.015
+  codeApe: string;            // S21.G00.06.003
+  adresse: {
+    voie: string;             // S21.G00.06.007.001
+    complement: string;       // S21.G00.06.007.002
+    codePostal: string;       // S21.G00.06.007.003
+    ville: string;            // S21.G00.06.007.004
+    codePays: string;         // S21.G00.06.007.005
+  };
 }
 
 export interface DSNParseResult {
   salaries: Map<string, SalarieData>;
-  tauxFNAL: number | null;
-  periode: string | null; // Format "YYYY-MM"
+  tauxFNAL: number | null; // 0.10 (< 50 salariés) ou 0.50 (>= 50 salariés)
+  periode: string | null; // Format "MM-AAAA"
+  nombreSalaries: number; // Nombre de salariés dans la DSN
+  entreprise: EntrepriseInfo | null; // Informations sur l'entreprise
+}
+
+/**
+ * Calcule la réduction RGDU 2026
+ * @param remunerationBrute Rémunération brute en centimes
+ * @param smicReference SMIC de référence en centimes
+ * @param tauxFNAL Taux FNAL (0.10 ou 0.50)
+ * @returns Montant de la réduction en centimes
+ */
+function calculerReduction2026(
+  remunerationBrute: number,
+  smicReference: number,
+  tauxFNAL: number
+): number {
+  // Si pas de rémunération ou SMIC, pas de réduction
+  if (remunerationBrute === 0 || smicReference === 0) {
+    return 0;
+  }
+
+  // Paramètres officiels (Décret n°2025-887)
+  const Tmin = 0.0200;
+  const P = 1.75;
+  
+  // Tdelta dépend du taux FNAL (effectif)
+  const Tdelta = tauxFNAL === 0.10 ? 0.3773 : 0.3813;
+
+  // Seuil maximal : 3 SMIC (au-delà, pas de réduction)
+  const seuilMax = smicReference * 3;
+  if (remunerationBrute > seuilMax) {
+    return 0;
+  }
+
+  // Conversion en euros pour le calcul
+  const remunerationEuros = remunerationBrute / 100;
+  const smicEuros = smicReference / 100;
+
+  // Formule RGDU 2026
+  // Coefficient = Tmin + {Tdelta × [(1/2) × (3 × SMIC / Rémunération - 1)]^P}
+  
+  const ratio = (3 * smicEuros) / remunerationEuros;
+  const base = (1/2) * (ratio - 1);
+  const basePuissance = Math.pow(base, P);
+  const coefficient = Tmin + (Tdelta * basePuissance);
+
+  // Le coefficient ne peut pas dépasser Tmin + Tdelta
+  const coefficientMax = Tmin + Tdelta;
+  const coefficientFinal = Math.min(coefficient, coefficientMax);
+
+  // Calcul de la réduction
+  const reductionEuros = coefficientFinal * remunerationEuros;
+  
+  // Vérifier si le résultat est valide (pas NaN, pas Infinity)
+  if (!isFinite(reductionEuros) || isNaN(reductionEuros)) {
+    return 0;
+  }
+  
+  // Retour en centimes
+  return Math.round(reductionEuros * 100);
 }
 
 /**
  * Parse une ligne DSN et extrait les informations pertinentes
  */
 function parseDSNLine(line: string): { rubrique: string; value: string } | null {
-  // Format DSN : chaque ligne commence par un code de rubrique (ex: S21.G00.51.013)
-  // suivi d'une virgule et de la valeur
-  const match = line.match(/^([^,]+),(.*)$/);
+  // Format DSN réel : S21.G00.51.013,'2629.43'
+  // Les valeurs sont entre apostrophes simples
+  const match = line.match(/^([^,]+),'([^']*)'/);
   if (!match) return null;
   
   return {
@@ -48,165 +129,364 @@ export function parseDSN(content: string): DSNParseResult {
   const lines = content.split('\n');
   const salaries = new Map<string, SalarieData>();
   
-  let currentSalarieId: string | null = null;
-  let currentSalarie: Partial<SalarieData> = {};
+  let currentSalarieNIR: string | null = null;
+  let currentNom: string = '';
+  let currentPrenom: string = '';
+  let currentRemuneration: number = 0;
+  let currentSMIC: number = 0;
+  let currentReduction018: number = 0;
+  let currentReduction106: number = 0;
+  let currentCotisationMaladie: number = 0; // Code 075
+  let currentCotisationAF: number = 0; // Code 074
+  
   let tauxFNAL: number | null = null;
   let periode: string | null = null;
+  let currentCode049 = false; // Flag pour détecter le code FNAL (049)
   
-  for (const line of lines) {
+  // Variables pour suivre le contexte des cotisations
+  let lastCotisationCode: string | null = null;
+  let lastAssiette: number = 0;
+  
+  // Variables pour les informations entreprise (Bloc S21.G00.06)
+  let siren: string = '';
+  let nicSiege: string = '';
+  let raisonSociale: string = '';
+  let codeApe: string = '';
+  let adresseVoie: string = '';
+  let adresseComplement: string = '';
+  let adresseCodePostal: string = '';
+  let adresseVille: string = '';
+  let adresseCodePays: string = '';
+  
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
     const parsed = parseDSNLine(line);
     if (!parsed) continue;
     
     const { rubrique, value } = parsed;
     
-    // Détection de la période (S20.G00.05.001 = Mois de la déclaration)
-    if (rubrique === 'S20.G00.05.001') {
-      periode = value; // Format attendu: "YYYY-MM"
+    // Extraction de la période (S20.G00.05.005 = date du mois principal)
+    if (rubrique === 'S20.G00.05.005') {
+      // Format : DDMMAAAA (ex: 01102025)
+      if (value.length === 8) {
+        const mois = value.substring(2, 4);
+        const annee = value.substring(4, 8);
+        periode = `${mois}-${annee}`;
+      }
     }
     
-    // Détection du début d'un nouveau salarié (S21.G00.30.001 = Nom de famille)
+    // === EXTRACTION DES INFORMATIONS ENTREPRISE (Bloc S21.G00.06) ===
+    
+    // SIREN (S21.G00.06.001)
+    if (rubrique === 'S21.G00.06.001') {
+      siren = value;
+    }
+    
+    // NIC du siège (S21.G00.06.002)
+    if (rubrique === 'S21.G00.06.002') {
+      nicSiege = value;
+    }
+    
+    // Code APE (S21.G00.06.003)
+    if (rubrique === 'S21.G00.06.003') {
+      codeApe = value;
+    }
+    
+    // Raison sociale (S21.G00.06.015)
+    if (rubrique === 'S21.G00.06.015') {
+      raisonSociale = value;
+    }
+    
+    // Adresse - Voie (S21.G00.06.007.001)
+    if (rubrique === 'S21.G00.06.007.001') {
+      adresseVoie = value;
+    }
+    
+    // Adresse - Complément (S21.G00.06.007.002)
+    if (rubrique === 'S21.G00.06.007.002') {
+      adresseComplement = value;
+    }
+    
+    // Adresse - Code postal (S21.G00.06.007.003)
+    if (rubrique === 'S21.G00.06.007.003') {
+      adresseCodePostal = value;
+    }
+    
+    // Adresse - Ville (S21.G00.06.007.004)
+    if (rubrique === 'S21.G00.06.007.004') {
+      adresseVille = value;
+    }
+    
+    // Adresse - Code pays (S21.G00.06.007.005)
+    if (rubrique === 'S21.G00.06.007.005') {
+      adresseCodePays = value;
+    }
+    
+    // Début d'un nouveau salarié (NIR)
     if (rubrique === 'S21.G00.30.001') {
-      // Sauvegarder le salarié précédent si complet
-      if (currentSalarieId && currentSalarie.nomSalarie) {
-        salaries.set(currentSalarieId, {
-          nomSalarie: currentSalarie.nomSalarie,
-          remunerationBrute: currentSalarie.remunerationBrute || 0,
-          smicReference: currentSalarie.smicReference || 0,
-          reductionGenerale: currentSalarie.reductionGenerale || 0,
-          reductionMaladie: currentSalarie.reductionMaladie || 0,
-          reductionAllocFam: currentSalarie.reductionAllocFam || 0,
+      // Sauvegarder le salarié précédent si existant
+      if (currentSalarieNIR && (currentNom || currentPrenom)) {
+        const nomComplet = `${currentNom} ${currentPrenom}`.trim();
+        const totalReductions = currentReduction018 + currentReduction106 + 
+                               currentCotisationMaladie + currentCotisationAF;
+        
+        // Calculer la réduction 2026 (sera recalculée plus tard avec le bon taux FNAL)
+        const reduction2026 = calculerReduction2026(
+          currentRemuneration,
+          currentSMIC,
+          tauxFNAL || 0.10 // Valeur temporaire
+        );
+        
+        // Calculer la différence entre 2026 et 2025
+        const difference2026 = reduction2026 - totalReductions;
+        
+        salaries.set(currentSalarieNIR, {
+          nomSalarie: nomComplet,
+          remunerationBrute: currentRemuneration,
+          smicReference: currentSMIC,
+          reductionGenerale: currentReduction018,
+          reductionRetraiteComp: currentReduction106,
+          reductionMaladie: currentCotisationMaladie,
+          reductionAllocationsFamiliales: currentCotisationAF,
+          totalReductions,
+          reduction2026,
+          difference2026,
         });
       }
       
-      // Nouveau salarié
-      currentSalarieId = value;
-      currentSalarie = { nomSalarie: value };
+      // Réinitialiser pour le nouveau salarié
+      currentSalarieNIR = value;
+      currentNom = '';
+      currentPrenom = '';
+      currentRemuneration = 0;
+      currentSMIC = 0;
+      currentReduction018 = 0;
+      currentReduction106 = 0;
+      currentCotisationMaladie = 0;
+      currentCotisationAF = 0;
+      currentCode049 = false;
+      lastCotisationCode = null;
+      lastAssiette = 0;
     }
     
-    // S21.G00.30.002 = Prénom
-    if (rubrique === 'S21.G00.30.002' && currentSalarie.nomSalarie) {
-      currentSalarie.nomSalarie = `${currentSalarie.nomSalarie} ${value}`;
+    // Nom du salarié
+    if (rubrique === 'S21.G00.30.002') {
+      currentNom = value;
     }
     
-    // S21.G00.51.013 = Rémunération brute non plafonnée
-    if (rubrique === 'S21.G00.51.013') {
-      currentSalarie.remunerationBrute = toEuroCentimes(value);
+    // Prénom du salarié
+    if (rubrique === 'S21.G00.30.004') {
+      currentPrenom = value;
     }
     
-    // S21.G00.81.025 = SMIC de référence de la réduction générale
-    if (rubrique === 'S21.G00.81.025') {
-      currentSalarie.smicReference = toEuroCentimes(value);
+    // SMIC de référence (S21.G00.79.004 pour type '01')
+    if (rubrique === 'S21.G00.79.001' && value === '01') {
+      // Le prochain S21.G00.79.004 sera le SMIC
+      const nextLines = lines.slice(i + 1, i + 5);
+      for (const nextLine of nextLines) {
+        const nextParsed = parseDSNLine(nextLine);
+        if (nextParsed && nextParsed.rubrique === 'S21.G00.79.004') {
+          currentSMIC = toEuroCentimes(nextParsed.value);
+          break;
+        }
+      }
     }
     
-    // Cotisations individuelles (S21.G00.81)
-    // S21.G00.81.001 = Code de cotisation
-    // S21.G00.81.004 = Montant de la cotisation
+    // Code de cotisation (S21.G00.81.001)
     if (rubrique === 'S21.G00.81.001') {
-      const nextLineIndex = lines.indexOf(line) + 1;
-      if (nextLineIndex < lines.length) {
-        const nextParsed = parseDSNLine(lines[nextLineIndex]);
-        if (nextParsed && nextParsed.rubrique === 'S21.G00.81.004') {
-          const montant = toEuroCentimes(nextParsed.value);
-          
-          // Code 051 = Réduction générale des cotisations patronales
-          if (value === '051') {
-            currentSalarie.reductionGenerale = montant;
+      lastCotisationCode = value;
+      currentCode049 = (value === '049'); // FNAL
+    }
+    
+    // Assiette de cotisation (S21.G00.81.003)
+    if (rubrique === 'S21.G00.81.003') {
+      lastAssiette = toEuroCentimes(value);
+      
+      // Si on a un code de cotisation actif, on peut récupérer la rémunération
+      if (lastCotisationCode === '018' || lastCotisationCode === '106' ||
+          lastCotisationCode === '074' || lastCotisationCode === '075') {
+        if (currentRemuneration === 0) {
+          currentRemuneration = lastAssiette;
+        }
+      }
+    }
+    
+    // Montant de cotisation (S21.G00.81.004)
+    if (rubrique === 'S21.G00.81.004') {
+      const montant = toEuroCentimes(value);
+      
+      // Réduction générale (code 018)
+      if (lastCotisationCode === '018') {
+        currentReduction018 = Math.abs(montant);
+      }
+      
+      // Réduction retraite complémentaire (code 106)
+      if (lastCotisationCode === '106') {
+        currentReduction106 = Math.abs(montant);
+      }
+      
+      // Cotisation maladie (code 075) - pour calculer la réduction
+      if (lastCotisationCode === '075') {
+        const cotisationMaladie = Math.abs(montant);
+        // Calculer le taux appliqué
+        if (lastAssiette > 0) {
+          const tauxApplique = cotisationMaladie / lastAssiette;
+          // Si taux ≈ 7% (0.07), c'est le taux réduit
+          if (tauxApplique >= 0.065 && tauxApplique <= 0.075) {
+            // Réduction = Assiette × 6%
+            currentCotisationMaladie = Math.round(lastAssiette * 0.06);
           }
-          // Code 027 = Réduction du taux de la cotisation d'assurance maladie
-          else if (value === '027') {
-            currentSalarie.reductionMaladie = montant;
-          }
-          // Code 029 = Réduction du taux de la cotisation d'allocations familiales
-          else if (value === '029') {
-            currentSalarie.reductionAllocFam = montant;
+        }
+      }
+      
+      // Cotisation allocations familiales (code 074) - pour calculer la réduction
+      if (lastCotisationCode === '074') {
+        const cotisationAF = Math.abs(montant);
+        // Calculer le taux appliqué
+        if (lastAssiette > 0) {
+          const tauxApplique = cotisationAF / lastAssiette;
+          // Si taux ≈ 3.45% (0.0345), c'est le taux réduit
+          if (tauxApplique >= 0.030 && tauxApplique <= 0.040) {
+            // Réduction = Assiette × 1.8%
+            currentCotisationAF = Math.round(lastAssiette * 0.018);
           }
         }
       }
     }
     
-    // Détection du taux FNAL (S21.G00.78.003 = Taux de cotisation)
-    // Précédé par S21.G00.78.001 = Code de cotisation "060" (FNAL)
-    if (rubrique === 'S21.G00.78.001' && value === '060') {
-      const nextLineIndex = lines.indexOf(line) + 1;
-      if (nextLineIndex < lines.length) {
-        const nextParsed = parseDSNLine(lines[nextLineIndex]);
-        if (nextParsed && nextParsed.rubrique === 'S21.G00.78.003') {
-          tauxFNAL = parseFloat(nextParsed.value.replace(',', '.'));
-        }
+    // Taux FNAL (S21.G00.81.007 pour code 049)
+    if (rubrique === 'S21.G00.81.007' && currentCode049) {
+      const taux = parseFloat(value.replace(',', '.'));
+      if (taux === 0.10 || taux === 0.50) {
+        tauxFNAL = taux;
       }
+      currentCode049 = false;
     }
   }
   
   // Sauvegarder le dernier salarié
-  if (currentSalarieId && currentSalarie.nomSalarie) {
-    salaries.set(currentSalarieId, {
-      nomSalarie: currentSalarie.nomSalarie,
-      remunerationBrute: currentSalarie.remunerationBrute || 0,
-      smicReference: currentSalarie.smicReference || 0,
-      reductionGenerale: currentSalarie.reductionGenerale || 0,
-      reductionMaladie: currentSalarie.reductionMaladie || 0,
-      reductionAllocFam: currentSalarie.reductionAllocFam || 0,
+  if (currentSalarieNIR && (currentNom || currentPrenom)) {
+    const nomComplet = `${currentNom} ${currentPrenom}`.trim();
+    const totalReductions = currentReduction018 + currentReduction106 + 
+                           currentCotisationMaladie + currentCotisationAF;
+    
+    // Calculer la réduction 2026
+    const reduction2026 = calculerReduction2026(
+      currentRemuneration,
+      currentSMIC,
+      tauxFNAL || 0.10
+    );
+    
+    // Calculer la différence entre 2026 et 2025
+    const difference2026 = reduction2026 - totalReductions;
+    
+    salaries.set(currentSalarieNIR, {
+      nomSalarie: nomComplet,
+      remunerationBrute: currentRemuneration,
+      smicReference: currentSMIC,
+      reductionGenerale: currentReduction018,
+      reductionRetraiteComp: currentReduction106,
+      reductionMaladie: currentCotisationMaladie,
+      reductionAllocationsFamiliales: currentCotisationAF,
+      totalReductions,
+      reduction2026,
+      difference2026,
     });
   }
+  
+  // Construire l'objet entreprise
+  const entreprise: EntrepriseInfo | null = siren ? {
+    siren,
+    nicSiege,
+    siret: siren + nicSiege,
+    raisonSociale,
+    codeApe,
+    adresse: {
+      voie: adresseVoie,
+      complement: adresseComplement,
+      codePostal: adresseCodePostal,
+      ville: adresseVille,
+      codePays: adresseCodePays,
+    },
+  } : null;
   
   return {
     salaries,
     tauxFNAL,
     periode,
+    nombreSalaries: salaries.size,
+    entreprise,
   };
 }
 
 /**
- * Agrège les données de plusieurs fichiers DSN
+ * Agrège les données de plusieurs DSN
+ * Additionne les valeurs pour chaque salarié présent dans plusieurs DSN
+ * Utilise le taux FNAL de la dernière DSN pour recalculer toutes les réductions 2026
  */
-export function aggregateDSNData(dsnResults: DSNParseResult[]): {
-  salariesAggreges: Map<string, SalarieData>;
-  tauxFNAL: number | null;
-  periodeDebut: string | null;
-  periodeFin: string | null;
-} {
-  const salariesAggreges = new Map<string, SalarieData>();
-  let tauxFNAL: number | null = null;
-  let periodeDebut: string | null = null;
-  let periodeFin: string | null = null;
+export function aggregateDSNData(dsnResults: DSNParseResult[]): DSNParseResult {
+  const aggregatedSalaries = new Map<string, SalarieData>();
   
+  // Trier les DSN par période (plus récente en premier)
+  const sortedResults = [...dsnResults].sort((a, b) => {
+    if (!a.periode || !b.periode) return 0;
+    return b.periode.localeCompare(a.periode);
+  });
+  
+  // Utiliser le taux FNAL de la dernière DSN (la plus récente)
+  const tauxFNALFinal = sortedResults[0]?.tauxFNAL || 0.10;
+  
+  // Agréger les données de tous les salariés
   for (const result of dsnResults) {
-    // Récupérer le taux FNAL (devrait être le même pour tous les fichiers)
-    if (result.tauxFNAL !== null && tauxFNAL === null) {
-      tauxFNAL = result.tauxFNAL;
-    }
-    
-    // Suivre les périodes
-    if (result.periode) {
-      if (!periodeDebut || result.periode < periodeDebut) {
-        periodeDebut = result.periode;
-      }
-      if (!periodeFin || result.periode > periodeFin) {
-        periodeFin = result.periode;
-      }
-    }
-    
-    // Agréger les données des salariés
-    for (const [id, salarie] of Array.from(result.salaries)) {
-      const existing = salariesAggreges.get(id);
-      if (existing) {
-        // Additionner les montants
-        existing.remunerationBrute += salarie.remunerationBrute;
-        existing.smicReference += salarie.smicReference;
-        existing.reductionGenerale += salarie.reductionGenerale;
-        existing.reductionMaladie += salarie.reductionMaladie;
-        existing.reductionAllocFam += salarie.reductionAllocFam;
+    for (const [nir, data] of Array.from(result.salaries)) {
+      if (aggregatedSalaries.has(nir)) {
+        const existing = aggregatedSalaries.get(nir)!;
+        
+        // Additionner les valeurs
+        aggregatedSalaries.set(nir, {
+          nomSalarie: existing.nomSalarie,
+          remunerationBrute: existing.remunerationBrute + data.remunerationBrute,
+          smicReference: existing.smicReference + data.smicReference,
+          reductionGenerale: existing.reductionGenerale + data.reductionGenerale,
+          reductionRetraiteComp: existing.reductionRetraiteComp + data.reductionRetraiteComp,
+          reductionMaladie: existing.reductionMaladie + data.reductionMaladie,
+          reductionAllocationsFamiliales: existing.reductionAllocationsFamiliales + data.reductionAllocationsFamiliales,
+          totalReductions: existing.totalReductions + data.totalReductions,
+          reduction2026: 0, // Sera recalculé
+          difference2026: 0, // Sera recalculé
+        });
       } else {
-        // Nouveau salarié
-        salariesAggreges.set(id, { ...salarie });
+        aggregatedSalaries.set(nir, { ...data, reduction2026: 0, difference2026: 0 });
       }
     }
   }
   
+  // Recalculer toutes les réductions 2026 avec le taux FNAL final
+  for (const [nir, data] of Array.from(aggregatedSalaries)) {
+    const reduction2026 = calculerReduction2026(
+      data.remunerationBrute,
+      data.smicReference,
+      tauxFNALFinal
+    );
+    
+    // Recalculer la différence entre 2026 et 2025
+    const difference2026 = reduction2026 - data.totalReductions;
+    
+    aggregatedSalaries.set(nir, {
+      ...data,
+      reduction2026,
+      difference2026,
+    });
+  }
+  
+  // Utiliser les informations entreprise de la première DSN (la plus récente)
+  const entreprise = sortedResults[0]?.entreprise || null;
+  
   return {
-    salariesAggreges,
-    tauxFNAL,
-    periodeDebut,
-    periodeFin,
+    salaries: aggregatedSalaries,
+    tauxFNAL: tauxFNALFinal,
+    periode: 'TOTAL',
+    nombreSalaries: aggregatedSalaries.size,
+    entreprise,
   };
 }

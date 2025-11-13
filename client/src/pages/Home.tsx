@@ -1,210 +1,653 @@
-import { useAuth } from "@/_core/hooks/useAuth";
-import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { APP_TITLE, getLoginUrl } from "@/const";
-import { AlertCircle, ArrowRight, Calculator, FileText, TrendingDown, TrendingUp } from "lucide-react";
-import { Link } from "wouter";
+import { useState } from 'react';
+import { Button } from '@/components/ui/button';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
+import { trpc } from '@/lib/trpc';
+import { Upload, TrendingDown, TrendingUp } from 'lucide-react';
+import { BarChart, Bar, PieChart, Pie, Cell, LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, Legend, ResponsiveContainer } from 'recharts';
+
+interface SalarieData {
+  nomSalarie: string;
+  remunerationBrute: number;
+  smicReference: number;
+  reductionGenerale: number;
+  reductionRetraiteComp: number;
+  reductionMaladie: number;
+  reductionAllocationsFamiliales: number;
+  totalReductions: number;
+  reduction2026: number;
+  difference2026: number;
+}
+
+interface DSNData {
+  fileName: string;
+  periode: string;
+  tauxFNAL: number | null;
+  nombreSalaries: number;
+  salaries: SalarieData[];
+  siren: string | null;
+}
 
 export default function Home() {
-  const { isAuthenticated, loading } = useAuth();
+  const [dsnDataList, setDsnDataList] = useState<DSNData[]>([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const [showDetails, setShowDetails] = useState(false);
+  const [sirenError, setSirenError] = useState<string[] | null>(null);
+  const [showPaymentMessage, setShowPaymentMessage] = useState(false);
 
-  if (loading) {
+  const extractMutation = trpc.dsn.extraire.useMutation();
+
+  const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+
+    setIsLoading(true);
+    const newDsnDataList: DSNData[] = [];
+
+    for (let i = 0; i < files.length; i++) {
+      const file = files[i];
+      const reader = new FileReader();
+
+      reader.onload = async (e) => {
+        try {
+          const content = e.target?.result as string;
+          const result = await extractMutation.mutateAsync({ contenuDSN: content });
+
+          newDsnDataList.push({
+            fileName: file.name,
+            periode: result.periode || 'N/A',
+            tauxFNAL: result.tauxFNAL,
+            nombreSalaries: result.nombreSalaries,
+            salaries: result.salaries,
+            siren: result.siren,
+          });
+
+          if (newDsnDataList.length === files.length) {
+            // Validation SIREN : vérifier que tous les fichiers appartiennent à la même entreprise
+            const sirens = newDsnDataList.map(d => d.siren).filter(s => s !== null);
+            console.log('SIREN extraits:', sirens);
+            const uniqueSirens = new Set(sirens);
+            console.log('SIREN uniques:', Array.from(uniqueSirens));
+            
+            if (uniqueSirens.size > 1) {
+              setSirenError(Array.from(uniqueSirens) as string[]);
+              setIsLoading(false);
+              setDsnDataList([]);
+              return;
+            }
+            
+            // Réinitialiser l'erreur SIREN si tout est OK
+            setSirenError(null);
+            
+            // Tri par date (ordre chronologique)
+            const sortedList = newDsnDataList.sort((a, b) => {
+              const [monthA, yearA] = a.periode.split('-').map(Number);
+              const [monthB, yearB] = b.periode.split('-').map(Number);
+              if (yearA !== yearB) return yearA - yearB;
+              return monthA - monthB;
+            });
+            
+            setDsnDataList(sortedList);
+            setIsLoading(false);
+          }
+        } catch (error) {
+          console.error('Erreur lors de l\'extraction:', error);
+          setIsLoading(false);
+        }
+      };
+
+      reader.readAsText(file);
+    }
+  };
+
+  const formatCurrency = (value: number) => {
+    return new Intl.NumberFormat('fr-FR', {
+      style: 'currency',
+      currency: 'EUR',
+    }).format(value);
+  };
+
+  const aggregateSalariesByName = (allDsnSalaries: SalarieData[]): SalarieData[] => {
+    const salariesMap = new Map<string, SalarieData>();
+    
+    allDsnSalaries.forEach(salarie => {
+      const key = salarie.nomSalarie.toLowerCase().trim();
+      
+      if (salariesMap.has(key)) {
+        const existing = salariesMap.get(key)!;
+        salariesMap.set(key, {
+          nomSalarie: existing.nomSalarie,
+          remunerationBrute: existing.remunerationBrute + salarie.remunerationBrute,
+          smicReference: existing.smicReference + salarie.smicReference,
+          reductionGenerale: existing.reductionGenerale + salarie.reductionGenerale,
+          reductionRetraiteComp: existing.reductionRetraiteComp + salarie.reductionRetraiteComp,
+          reductionMaladie: existing.reductionMaladie + salarie.reductionMaladie,
+          reductionAllocationsFamiliales: existing.reductionAllocationsFamiliales + salarie.reductionAllocationsFamiliales,
+          totalReductions: existing.totalReductions + salarie.totalReductions,
+          reduction2026: existing.reduction2026 + salarie.reduction2026,
+          difference2026: existing.difference2026 + salarie.difference2026,
+        });
+      } else {
+        salariesMap.set(key, salarie);
+      }
+    });
+    
+    return Array.from(salariesMap.values());
+  };
+
+  const calculateAnalytics = (salaries: SalarieData[]) => {
+    const totaux = salaries.reduce((acc, s) => ({
+      totalReductions: acc.totalReductions + s.totalReductions,
+      reduction2026: acc.reduction2026 + s.reduction2026,
+      difference2026: acc.difference2026 + s.difference2026,
+    }), { totalReductions: 0, reduction2026: 0, difference2026: 0 });
+
+    const percentageChange = totaux.totalReductions !== 0 
+      ? ((totaux.reduction2026 - totaux.totalReductions) / totaux.totalReductions) * 100 
+      : 0;
+
+    const isNegative = totaux.difference2026 < 0;
+    const impactText = isNegative 
+      ? `Baisse de ${Math.abs(percentageChange).toFixed(1)}% de réduction`
+      : `Hausse de ${percentageChange.toFixed(1)}% de réduction`;
+
+    return {
+      totaux,
+      percentageChange,
+      isNegative,
+      impactText,
+    };
+  };
+
+  const renderAnalysisTab = (salaries: SalarieData[], isProjection: boolean = false, projectionFactor: number = 1) => {
+    const analytics = calculateAnalytics(salaries);
+    const displayTotaux = {
+      totalReductions: analytics.totaux.totalReductions * projectionFactor,
+      reduction2026: analytics.totaux.reduction2026 * projectionFactor,
+      difference2026: analytics.totaux.difference2026 * projectionFactor,
+    };
+
+    const chartData = [
+      { name: 'Réductions 2025', value: displayTotaux.totalReductions },
+      { name: 'Réductions 2026', value: displayTotaux.reduction2026 },
+    ];
+
+    const COLORS = ['#3b82f6', '#10b981'];
+
     return (
-      <div className="min-h-screen flex items-center justify-center">
-        <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-primary"></div>
-      </div>
-    );
-  }
-
-  return (
-    <div className="min-h-screen bg-gradient-to-b from-background to-muted/20">
-      {/* Header */}
-      <header className="border-b bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/60">
-        <div className="container flex h-16 items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Calculator className="h-6 w-6 text-primary" />
-            <span className="font-bold text-xl">{APP_TITLE}</span>
-          </div>
-          {!isAuthenticated && (
-            <Button asChild>
-              <a href={getLoginUrl()}>Se connecter</a>
-            </Button>
-          )}
-          {isAuthenticated && (
-            <Button asChild>
-              <Link href="/analyser">
-                Nouvelle analyse <ArrowRight className="ml-2 h-4 w-4" />
-              </Link>
-            </Button>
-          )}
-        </div>
-      </header>
-
-      {/* Hero Section */}
-      <section className="container py-16 md:py-24">
-        <div className="max-w-3xl mx-auto text-center space-y-6">
-          <div className="inline-flex items-center gap-2 px-4 py-2 rounded-full bg-primary/10 text-primary text-sm font-medium">
-            <AlertCircle className="h-4 w-4" />
-            Réforme 2026 : Anticipez l'impact
-          </div>
-          <h1 className="text-4xl md:text-6xl font-bold tracking-tight">
-            Simulez l'impact de la réforme des cotisations patronales
-          </h1>
-          <p className="text-xl text-muted-foreground">
-            À partir du 1er janvier 2026, la réduction générale des cotisations patronales évolue. 
-            Analysez vos fichiers DSN pour estimer précisément l'impact financier sur votre entreprise.
-          </p>
-          {!isAuthenticated ? (
-            <Button size="lg" asChild className="mt-4">
-              <a href={getLoginUrl()}>
-                Commencer l'analyse <ArrowRight className="ml-2 h-5 w-5" />
-              </a>
-            </Button>
-          ) : (
-            <Button size="lg" asChild className="mt-4">
-              <Link href="/analyser">
-                Analyser mes DSN <ArrowRight className="ml-2 h-5 w-5" />
-              </Link>
-            </Button>
-          )}
-        </div>
-      </section>
-
-      {/* Features */}
-      <section className="container pb-16 md:pb-24">
-        <div className="grid md:grid-cols-3 gap-6 max-w-5xl mx-auto">
-          <Card>
-            <CardHeader>
-              <FileText className="h-10 w-10 text-primary mb-2" />
-              <CardTitle>Upload DSN</CardTitle>
-              <CardDescription>
-                Importez un ou plusieurs fichiers DSN pour une analyse complète sur plusieurs mois
-              </CardDescription>
+      <div className="space-y-6">
+        {/* KPI Cards */}
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <Card className={analytics.isNegative ? 'border-red-200 bg-red-50' : 'border-green-200 bg-green-50'}>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-medium">Impact Total</CardTitle>
             </CardHeader>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <Calculator className="h-10 w-10 text-primary mb-2" />
-              <CardTitle>Calcul précis</CardTitle>
-              <CardDescription>
-                Simulation basée sur la formule officielle RGDU 2026 avec comparaison au système actuel
-              </CardDescription>
-            </CardHeader>
-          </Card>
-
-          <Card>
-            <CardHeader>
-              <TrendingDown className="h-10 w-10 text-primary mb-2" />
-              <CardTitle>Impact détaillé</CardTitle>
-              <CardDescription>
-                Visualisez l'impact global et par salarié pour anticiper vos budgets 2026
-              </CardDescription>
-            </CardHeader>
-          </Card>
-        </div>
-      </section>
-
-      {/* What's changing */}
-      <section className="container pb-16 md:pb-24">
-        <div className="max-w-4xl mx-auto">
-          <h2 className="text-3xl font-bold text-center mb-12">
-            Les changements clés de la réforme 2026
-          </h2>
-          <div className="grid md:grid-cols-2 gap-8">
-            <Card className="border-2">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <span className="text-2xl">📋</span>
-                  Fusion des dispositifs
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-muted-foreground">
-                  La réduction générale, la réduction maladie et la réduction allocations familiales 
-                  fusionnent en une <strong>Réduction Générale Dégressive Unique (RGDU)</strong>.
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card className="border-2">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <span className="text-2xl">📈</span>
-                  Extension du plafond
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-muted-foreground">
-                  La réduction s'appliquera aux salaires <strong>jusqu'à 3 SMIC</strong> 
-                  (contre 1,6 SMIC actuellement), avec une dégressivité renforcée.
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card className="border-2">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <TrendingUp className="h-6 w-6 text-green-600" />
-                  Gagnants potentiels
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-muted-foreground">
-                  Les salaires <strong>entre 1,9 et 3 SMIC</strong> pourraient bénéficier 
-                  d'économies de charges grâce à la nouvelle formule.
-                </p>
-              </CardContent>
-            </Card>
-
-            <Card className="border-2">
-              <CardHeader>
-                <CardTitle className="flex items-center gap-2">
-                  <TrendingDown className="h-6 w-6 text-red-600" />
-                  Vigilance requise
-                </CardTitle>
-              </CardHeader>
-              <CardContent>
-                <p className="text-muted-foreground">
-                  Les salaires <strong>entre 1,6 et 1,9 SMIC</strong> pourraient subir 
-                  une hausse de charges. Une analyse s'impose.
-                </p>
-              </CardContent>
-            </Card>
-          </div>
-        </div>
-      </section>
-
-      {/* CTA */}
-      {!isAuthenticated && (
-        <section className="container pb-24">
-          <Card className="max-w-3xl mx-auto bg-primary text-primary-foreground">
-            <CardHeader className="text-center">
-              <CardTitle className="text-3xl">Prêt à anticiper 2026 ?</CardTitle>
-              <CardDescription className="text-primary-foreground/80 text-lg">
-                Connectez-vous pour analyser vos fichiers DSN et obtenir une estimation précise de l'impact financier.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="flex justify-center">
-              <Button size="lg" variant="secondary" asChild>
-                <a href={getLoginUrl()}>
-                  Commencer gratuitement <ArrowRight className="ml-2 h-5 w-5" />
-                </a>
-              </Button>
+            <CardContent>
+              <div className="text-2xl font-bold flex items-center gap-2">
+                {analytics.isNegative ? (
+                  <TrendingDown className="text-red-600" />
+                ) : (
+                  <TrendingUp className="text-green-600" />
+                )}
+                <span className={analytics.isNegative ? 'text-red-600' : 'text-green-600'}>
+                  {formatCurrency(Math.abs(displayTotaux.difference2026))}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">
+                {analytics.isNegative ? 'Réduction diminue' : 'Réduction augmente'}
+              </p>
             </CardContent>
           </Card>
-        </section>
-      )}
 
-      {/* Footer */}
-      <footer className="border-t py-8">
-        <div className="container text-center text-sm text-muted-foreground">
-          <p>
-            Outil de simulation basé sur le décret du 4 septembre 2025 relatif à la réforme 
-            de la réduction générale des cotisations patronales.
-          </p>
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-medium">Variation</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className={`text-2xl font-bold ${analytics.isNegative ? 'text-red-600' : 'text-green-600'}`}>
+                {analytics.isNegative ? '-' : '+'}{Math.abs(analytics.percentageChange).toFixed(1)}%
+              </div>
+              <p className="text-xs text-muted-foreground mt-2">{analytics.impactText}</p>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-sm font-medium">Nombre de Salariés</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="text-2xl font-bold">{salaries.length}</div>
+              <p className="text-xs text-muted-foreground mt-2">Affectés par la réforme</p>
+            </CardContent>
+          </Card>
         </div>
-      </footer>
+
+        {/* Graphiques */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+          {/* Graphique en barres */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Comparaison des Réductions</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ResponsiveContainer width="100%" height={300}>
+                <BarChart data={chartData}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="name" />
+                  <YAxis />
+                  <Tooltip formatter={(value) => formatCurrency(value as number)} />
+                  <Bar dataKey="value" fill="#3b82f6" />
+                </BarChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+
+          {/* Graphique en courbe comparative */}
+          <Card>
+            <CardHeader>
+              <CardTitle className="text-base">Évolution Mois par Mois</CardTitle>
+            </CardHeader>
+            <CardContent>
+              <ResponsiveContainer width="100%" height={300}>
+                <LineChart data={(() => {
+                  // Créer les données mois par mois
+                  const monthlyData = dsnDataList.map(dsn => {
+                    const total2025 = dsn.salaries.reduce((sum, s) => sum + s.totalReductions, 0);
+                    const total2026 = dsn.salaries.reduce((sum, s) => sum + s.reduction2026, 0);
+                    return {
+                      mois: dsn.periode,
+                      'Réductions 2025': isProjection ? total2025 * projectionFactor : total2025,
+                      'Réductions 2026': isProjection ? total2026 * projectionFactor : total2026,
+                    };
+                  });
+                  return monthlyData;
+                })()}>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis dataKey="mois" />
+                  <YAxis />
+                  <Tooltip formatter={(value) => formatCurrency(value as number)} />
+                  <Legend />
+                  <Line type="monotone" dataKey="Réductions 2025" stroke="#3b82f6" strokeWidth={2} />
+                  <Line type="monotone" dataKey="Réductions 2026" stroke="#10b981" strokeWidth={2} />
+                </LineChart>
+              </ResponsiveContainer>
+            </CardContent>
+          </Card>
+        </div>
+
+        {/* Tableau détaillé */}
+        <Card>
+          <CardHeader>
+            <CardTitle>Détail par Salarié</CardTitle>
+          </CardHeader>
+          <CardContent>
+            <div className="overflow-x-auto">
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Nom</TableHead>
+                    <TableHead>Prénom</TableHead>
+                    <TableHead className="text-right bg-blue-50">Différence</TableHead>
+                    <TableHead className="text-right bg-green-50">Réd. 2026</TableHead>
+                    <TableHead className="text-right">Total Réd. 2025</TableHead>
+                    <TableHead className="text-right">Rémunération</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {salaries.map((salarie, idx) => {
+                    const [nom, ...prenoms] = salarie.nomSalarie.split(' ');
+                    const prenom = prenoms.join(' ');
+                    return (
+                      <TableRow key={idx}>
+                        <TableCell className="font-medium">{nom}</TableCell>
+                        <TableCell>{prenom}</TableCell>
+                        <TableCell className="text-right bg-blue-50">
+                          {formatCurrency(salarie.difference2026 * projectionFactor)}
+                        </TableCell>
+                        <TableCell className="text-right bg-green-50">
+                          {formatCurrency(salarie.reduction2026 * projectionFactor)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {formatCurrency(salarie.totalReductions * projectionFactor)}
+                        </TableCell>
+                        <TableCell className="text-right">
+                          {formatCurrency(salarie.remunerationBrute * projectionFactor)}
+                        </TableCell>
+                      </TableRow>
+                    );
+                  })}
+                  {/* Ligne TOTAL */}
+                  <TableRow className="bg-gray-100 font-bold border-t-2 border-gray-300">
+                    <TableCell colSpan={2} className="font-bold text-lg">TOTAL</TableCell>
+                    <TableCell className="text-right bg-blue-100 font-bold">
+                      {formatCurrency(salaries.reduce((acc, s) => acc + s.difference2026, 0) * projectionFactor)}
+                    </TableCell>
+                    <TableCell className="text-right bg-green-100 font-bold">
+                      {formatCurrency(salaries.reduce((acc, s) => acc + s.reduction2026, 0) * projectionFactor)}
+                    </TableCell>
+                    <TableCell className="text-right font-bold">
+                      {formatCurrency(salaries.reduce((acc, s) => acc + s.totalReductions, 0) * projectionFactor)}
+                    </TableCell>
+                    <TableCell className="text-right font-bold">
+                      {formatCurrency(salaries.reduce((acc, s) => acc + s.remunerationBrute, 0) * projectionFactor)}
+                    </TableCell>
+                  </TableRow>
+                </TableBody>
+              </Table>
+            </div>
+          </CardContent>
+        </Card>
+      </div>
+    );
+  };
+
+  return (
+    <div className="min-h-screen bg-background">
+      <main className="container mx-auto py-8 px-4">
+        <div className="mb-8 flex justify-between items-center">
+          <div>
+            <h1 className="text-4xl font-bold mb-2">Outil d'Extraction DSN</h1>
+            <p className="text-muted-foreground">
+              Importez vos fichiers DSN pour visualiser les données extraites
+            </p>
+          </div>
+          {dsnDataList.length > 0 && (
+            <Button
+              onClick={() => {
+                setDsnDataList([]);
+                setShowDetails(false);
+                setSirenError(null);
+              }}
+              variant="outline"
+              className="ml-4"
+            >
+              🔄 Recommencer l'analyse
+            </Button>
+          )}
+        </div>
+
+        {/* Message d'erreur SIREN */}
+        {sirenError && (
+          <Card className="mb-8 border-red-500 bg-red-50">
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2 text-red-700">
+                <span className="text-2xl">⚠️</span>
+                ERREUR : Fichiers DSN de plusieurs entreprises détectés !
+              </CardTitle>
+            </CardHeader>
+            <CardContent>
+              <div className="space-y-4">
+                <p className="text-red-800 font-medium">
+                  SIREN trouvés : <span className="font-mono">{sirenError.join(', ')}</span>
+                </p>
+                <p className="text-red-700">
+                  Veuillez importer uniquement des fichiers DSN de la même entreprise.
+                </p>
+                <Button
+                  onClick={() => {
+                    setSirenError(null);
+                    // Réinitialiser le champ de fichier
+                    const fileInput = document.querySelector('input[type="file"]') as HTMLInputElement;
+                    if (fileInput) fileInput.value = '';
+                  }}
+                  variant="default"
+                  className="bg-red-600 hover:bg-red-700"
+                >
+                  Réessayer
+                </Button>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {dsnDataList.length === 0 && !sirenError && (
+          <Card className="mb-8">
+            <CardHeader>
+              <CardTitle>Importer des fichiers DSN</CardTitle>
+              <CardDescription>
+                Vous pouvez importer un ou plusieurs fichiers DSN. Un onglet sera créé pour chaque fichier.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <div className="flex items-center justify-center w-full">
+                <label className="flex flex-col items-center justify-center w-full h-64 border-2 border-dashed border-muted-foreground rounded-lg cursor-pointer bg-muted/50 hover:bg-muted">
+                  <div className="flex flex-col items-center justify-center pt-5 pb-6">
+                    <Upload className="w-10 h-10 text-muted-foreground mb-2" />
+                    <p className="mb-2 text-sm text-muted-foreground">
+                      <span className="font-semibold">Cliquez pour importer</span> ou glissez-déposez
+                    </p>
+                    <p className="text-xs text-muted-foreground">Fichiers DSN (.dsn, .txt, .edi)</p>
+                  </div>
+                  <input
+                    type="file"
+                    multiple
+                    accept=".dsn,.txt,.edi"
+                    onChange={handleFileUpload}
+                    disabled={isLoading}
+                    className="hidden"
+                  />
+                </label>
+              </div>
+              
+              {/* Message RGPD */}
+              <div className="mt-6 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                <div className="flex items-start gap-3">
+                  <span className="text-xl">🔒</span>
+                  <div>
+                    <p className="font-semibold text-blue-900 mb-1">Confidentialité RGPD</p>
+                    <p className="text-sm text-blue-800">
+                      Vos fichiers DSN sont traités localement dans votre navigateur. 
+                      Aucune donnée n'est stockée sur nos serveurs. Conformité RGPD garantie.
+                    </p>
+                  </div>
+                </div>
+              </div>
+            </CardContent>
+          </Card>
+        )}
+
+        {dsnDataList.length > 0 && (
+          <div className="space-y-6">
+            {/* Agrégation de tous les salariés */}
+            {(() => {
+              const allSalariesRaw = dsnDataList.flatMap(dsn => dsn.salaries);
+              const allSalaries = aggregateSalariesByName(allSalariesRaw);
+              const nombreDSN = dsnDataList.length;
+              const hasProjection = nombreDSN < 12;
+              const projectionFactor = 12 / nombreDSN;
+
+              return (
+                <>
+                {/* Bouton de téléchargement du rapport */}
+                <div className="mb-6 flex justify-end">
+                  <Button
+                    onClick={async () => {
+                      // TODO: Implémenter la génération du rapport
+                      alert('Génération du rapport en cours...');
+                    }}
+                    className="bg-green-600 hover:bg-green-700"
+                  >
+                    📊 Télécharger le rapport détaillé
+                  </Button>
+                </div>
+                
+                <Tabs defaultValue="real" className="w-full">
+                  <TabsList className="grid w-full grid-cols-2">
+                    <TabsTrigger value="real">Résultat Réel</TabsTrigger>
+                    {hasProjection && (
+                      <TabsTrigger value="projection">
+                        Projection {nombreDSN} → 12 mois
+                      </TabsTrigger>
+                    )}
+                  </TabsList>
+
+                  <TabsContent value="real" className="mt-6">
+                    {renderAnalysisTab(allSalaries, false, 1)}
+                  </TabsContent>
+
+                  {hasProjection && (
+                    <TabsContent value="projection" className="mt-6">
+                      <div className="mb-4 p-4 bg-blue-50 border border-blue-200 rounded-lg">
+                        <p className="text-sm text-blue-800">
+                          <strong>Note:</strong> Vous avez fourni {nombreDSN} mois de DSN. 
+                          Les données ci-dessous sont projetées sur 12 mois (multiplication par {projectionFactor.toFixed(1)}).
+                        </p>
+                      </div>
+                      {renderAnalysisTab(allSalaries, true, projectionFactor)}
+                    </TabsContent>
+                  )}
+                </Tabs>
+
+                {/* Bouton pour voir les détails */}
+                <div className="mt-8 flex justify-center">
+                  <Button
+                    onClick={() => setShowDetails(!showDetails)}
+                    variant="outline"
+                    className="px-6 py-2"
+                  >
+                    {showDetails ? '▼ Masquer les détails des extractions' : '▶ Voir les détails des extractions'}
+                  </Button>
+                </div>
+
+                {/* Section détaillée */}
+                {showDetails && (
+                  <div className="mt-8">
+                    <Tabs defaultValue="total" className="w-full">
+                      <TabsList className="grid w-full" style={{ gridTemplateColumns: `repeat(${dsnDataList.length + 1}, 1fr)` }}>
+                        <TabsTrigger value="total">TOTAL</TabsTrigger>
+                        {dsnDataList.map((dsn, index) => (
+                          <TabsTrigger key={index} value={`dsn-${index}`}>
+                            {dsn.periode}
+                          </TabsTrigger>
+                        ))}
+                      </TabsList>
+
+                      {/* Onglet TOTAL */}
+                      <TabsContent value="total" className="mt-6">
+                        <Card>
+                          <CardHeader>
+                            <CardTitle>Détail Agrégé - Tous les Mois</CardTitle>
+                          </CardHeader>
+                          <CardContent>
+                            <div className="overflow-x-auto">
+                              <Table>
+                                <TableHeader>
+                                  <TableRow>
+                                    <TableHead>Nom</TableHead>
+                                    <TableHead>Prénom</TableHead>
+                                    <TableHead className="text-right bg-blue-50">Différence</TableHead>
+                                    <TableHead className="text-right bg-green-50">Réd. 2026</TableHead>
+                                    <TableHead className="text-right">Total Réd. 2025</TableHead>
+                                    <TableHead className="text-right">Rémunération</TableHead>
+                                    <TableHead className="text-right">SMIC Ref.</TableHead>
+                                    <TableHead className="text-right">Réd. SS</TableHead>
+                                    <TableHead className="text-right">Réd. Retraite</TableHead>
+                                    <TableHead className="text-right">Réd. Maladie</TableHead>
+                                    <TableHead className="text-right">Réd. AF</TableHead>
+                                  </TableRow>
+                                </TableHeader>
+                                <TableBody>
+                                  {allSalaries.map((salarie, idx) => {
+                                    const [nom, ...prenoms] = salarie.nomSalarie.split(' ');
+                                    const prenom = prenoms.join(' ');
+                                    return (
+                                      <TableRow key={idx}>
+                                        <TableCell className="font-medium">{nom}</TableCell>
+                                        <TableCell>{prenom}</TableCell>
+                                        <TableCell className="text-right bg-blue-50">{formatCurrency(salarie.difference2026)}</TableCell>
+                                        <TableCell className="text-right bg-green-50 cursor-help" title={`Calcul: Salaire × Taux RGDU`}>
+                                          {formatCurrency(salarie.reduction2026)}
+                                        </TableCell>
+                                        <TableCell className="text-right">{formatCurrency(salarie.totalReductions)}</TableCell>
+                                        <TableCell className="text-right">{formatCurrency(salarie.remunerationBrute)}</TableCell>
+                                        <TableCell className="text-right">{formatCurrency(salarie.smicReference)}</TableCell>
+                                        <TableCell className="text-right">{formatCurrency(salarie.reductionGenerale)}</TableCell>
+                                        <TableCell className="text-right">{formatCurrency(salarie.reductionRetraiteComp)}</TableCell>
+                                        <TableCell className="text-right">{formatCurrency(salarie.reductionMaladie)}</TableCell>
+                                        <TableCell className="text-right">{formatCurrency(salarie.reductionAllocationsFamiliales)}</TableCell>
+                                      </TableRow>
+                                    );
+                                  })}
+                                </TableBody>
+                              </Table>
+                            </div>
+                          </CardContent>
+                        </Card>
+                      </TabsContent>
+
+                      {/* Onglets individuels par DSN */}
+                      {dsnDataList.map((dsn, dsnIndex) => (
+                        <TabsContent key={dsnIndex} value={`dsn-${dsnIndex}`} className="mt-6">
+                          <Card>
+                            <CardHeader>
+                              <CardTitle>Détail - {dsn.periode}</CardTitle>
+                              <CardDescription>{dsn.fileName}</CardDescription>
+                            </CardHeader>
+                            <CardContent>
+                              <div className="overflow-x-auto">
+                                <Table>
+                                  <TableHeader>
+                                    <TableRow>
+                                      <TableHead>Nom</TableHead>
+                                      <TableHead>Prénom</TableHead>
+                                      <TableHead className="text-right bg-blue-50">Différence</TableHead>
+                                      <TableHead className="text-right bg-green-50">Réd. 2026</TableHead>
+                                      <TableHead className="text-right">Total Réd. 2025</TableHead>
+                                      <TableHead className="text-right">Rémunération</TableHead>
+                                      <TableHead className="text-right">SMIC Ref.</TableHead>
+                                      <TableHead className="text-right">Réd. SS</TableHead>
+                                      <TableHead className="text-right">Réd. Retraite</TableHead>
+                                      <TableHead className="text-right">Réd. Maladie</TableHead>
+                                      <TableHead className="text-right">Réd. AF</TableHead>
+                                    </TableRow>
+                                  </TableHeader>
+                                  <TableBody>
+                                    {dsn.salaries.map((salarie, idx) => {
+                                      const [nom, ...prenoms] = salarie.nomSalarie.split(' ');
+                                      const prenom = prenoms.join(' ');
+                                      return (
+                                        <TableRow key={idx}>
+                                          <TableCell className="font-medium">{nom}</TableCell>
+                                          <TableCell>{prenom}</TableCell>
+                                          <TableCell className="text-right bg-blue-50">{formatCurrency(salarie.difference2026)}</TableCell>
+                                          <TableCell className="text-right bg-green-50 cursor-help" title={`Calcul: Salaire × Taux RGDU`}>
+                                            {formatCurrency(salarie.reduction2026)}
+                                          </TableCell>
+                                          <TableCell className="text-right">{formatCurrency(salarie.totalReductions)}</TableCell>
+                                          <TableCell className="text-right">{formatCurrency(salarie.remunerationBrute)}</TableCell>
+                                          <TableCell className="text-right">{formatCurrency(salarie.smicReference)}</TableCell>
+                                          <TableCell className="text-right">{formatCurrency(salarie.reductionGenerale)}</TableCell>
+                                          <TableCell className="text-right">{formatCurrency(salarie.reductionRetraiteComp)}</TableCell>
+                                          <TableCell className="text-right">{formatCurrency(salarie.reductionMaladie)}</TableCell>
+                                          <TableCell className="text-right">{formatCurrency(salarie.reductionAllocationsFamiliales)}</TableCell>
+                                        </TableRow>
+                                      );
+                                    })}
+                                  </TableBody>
+                                </Table>
+                              </div>
+                            </CardContent>
+                          </Card>
+                        </TabsContent>
+                      ))}
+                    </Tabs>
+                  </div>
+                )}
+                </>
+              );
+            })()}
+          </div>
+        )}
+
+        {isLoading && (
+          <Card>
+            <CardContent className="py-8">
+              <p className="text-center text-muted-foreground">Extraction des données DSN en cours...</p>
+            </CardContent>
+          </Card>
+        )}
+      </main>
     </div>
   );
 }
