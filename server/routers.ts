@@ -45,6 +45,7 @@ export const appRouter = router({
           periode: result.periode,
           nombreSalaries: result.nombreSalaries,
           siren: result.entreprise?.siren || null,
+          entreprise: result.entreprise || null,
         };
       }),
     
@@ -55,7 +56,7 @@ export const appRouter = router({
           nicSiege: z.string().nullable(),
           siret: z.string().nullable(),
           raisonSociale: z.string().nullable(),
-          codeAPE: z.string().nullable(),
+          codeApe: z.string().nullable(),
           adresse: z.object({
             voie: z.string().nullable(),
             complement: z.string().nullable(),

@@ -175,3 +175,12 @@ Créer un outil qui extrait les données DSN et les affiche par onglet (un ongle
 - [ ] Ajouter les sections : en-tête, infos entreprise, synthèse, graphiques, top 10, conclusion
 - [ ] Télécharger le fichier .docx
 - [ ] Tester la génération complète
+
+### Phase 5.3 : Correction du bouton de téléchargement
+- [ ] Remplacer l'alerte par l'appel réel à la procédure tRPC
+- [ ] Implémenter le téléchargement automatique du fichier Word
+- [ ] Tester la génération complète du rapport
+
+### Phase 5.4 : Correction du hook useMutation
+- [x] Déplacer useMutation au niveau du composant
+- [x] Appeler mutateAsync dans le onClick

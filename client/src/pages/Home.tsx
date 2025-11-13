@@ -27,6 +27,20 @@ interface DSNData {
   nombreSalaries: number;
   salaries: SalarieData[];
   siren: string | null;
+  entreprise?: {
+    siren: string | null;
+    nicSiege: string | null;
+    siret: string | null;
+    raisonSociale: string | null;
+    codeApe: string | null;
+    adresse: {
+      voie: string | null;
+      complement: string | null;
+      codePostal: string | null;
+      ville: string | null;
+      codePays: string | null;
+    };
+  };
 }
 
 export default function Home() {
@@ -37,6 +51,7 @@ export default function Home() {
   const [showPaymentMessage, setShowPaymentMessage] = useState(false);
 
   const extractMutation = trpc.dsn.extraire.useMutation();
+  const generateReportMutation = trpc.dsn.genererRapport.useMutation();
 
   const handleFileUpload = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
@@ -61,6 +76,7 @@ export default function Home() {
             nombreSalaries: result.nombreSalaries,
             salaries: result.salaries,
             siren: result.siren,
+            entreprise: result.entreprise || undefined,
           });
 
           if (newDsnDataList.length === files.length) {
@@ -457,14 +473,90 @@ export default function Home() {
               const hasProjection = nombreDSN < 12;
               const projectionFactor = 12 / nombreDSN;
 
+              // Calculer les analytics pour le rapport
+              const analytics = calculateAnalytics(allSalaries);
+              const displayTotaux = {
+                totalReductions: analytics.totaux.totalReductions,
+                reduction2026: analytics.totaux.reduction2026,
+                difference2026: analytics.totaux.difference2026,
+              };
+
               return (
                 <>
                 {/* Bouton de téléchargement du rapport */}
                 <div className="mb-6 flex justify-end">
                   <Button
                     onClick={async () => {
-                      // TODO: Implémenter la génération du rapport
-                      alert('Génération du rapport en cours...');
+                      try {
+                        // Préparer les données pour le rapport
+                        const top10 = [...allSalaries]
+                          .sort((a, b) => Math.abs(b.difference2026) - Math.abs(a.difference2026))
+                          .slice(0, 10);
+
+                        const entrepriseInfo = dsnDataList[0]?.entreprise || {
+                          siren: null,
+                          nicSiege: null,
+                          siret: null,
+                          raisonSociale: null,
+                          codeApe: null,
+                          adresse: {
+                            voie: null,
+                            complement: null,
+                            codePostal: null,
+                            ville: null,
+                            codePays: null,
+                          },
+                        };
+
+                        const reportData = {
+                          entreprise: entrepriseInfo,
+                          nombreMois: dsnDataList.length,
+                          nombreSalaries: allSalaries.length,
+                          totalReductions2025: displayTotaux.totalReductions,
+                          totalReductions2026: displayTotaux.reduction2026,
+                          difference: displayTotaux.difference2026,
+                          pourcentageVariation: analytics.percentageChange,
+                          top10Salaries: top10.map(s => ({
+                            nomSalarie: s.nomSalarie,
+                            prenomSalarie: '',
+                            remunerationBrute: s.remunerationBrute,
+                            smicReference: s.smicReference,
+                            reductionSS: s.reductionGenerale,
+                            reductionRetraite: s.reductionRetraiteComp,
+                            reductionMaladie: s.reductionMaladie,
+                            reductionAF: s.reductionAllocationsFamiliales,
+                            totalReductions: s.totalReductions,
+                            reduction2026: s.reduction2026,
+                            difference2026: s.difference2026,
+                          })),
+                          periodeDebut: dsnDataList[0]?.periode || '',
+                          periodeFin: dsnDataList[dsnDataList.length - 1]?.periode || '',
+                        };
+
+                        // Appeler la procédure tRPC
+                        const result = await generateReportMutation.mutateAsync(reportData);
+
+                        if (result.success) {
+                          // Décoder le base64 et télécharger
+                          const binaryString = atob(result.data);
+                          const bytes = new Uint8Array(binaryString.length);
+                          for (let i = 0; i < binaryString.length; i++) {
+                            bytes[i] = binaryString.charCodeAt(i);
+                          }
+                          const blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
+                          const url = URL.createObjectURL(blob);
+                          const a = document.createElement('a');
+                          a.href = url;
+                          a.download = `Rapport_DSN_Reforme_2026_${new Date().toISOString().split('T')[0]}.docx`;
+                          document.body.appendChild(a);
+                          a.click();
+                          document.body.removeChild(a);
+                          URL.revokeObjectURL(url);
+                        }
+                      } catch (error) {
+                        console.error('Erreur lors de la génération du rapport:', error);
+                        alert('Erreur lors de la génération du rapport. Veuillez réessayer.');
+                      }
                     }}
                     className="bg-green-600 hover:bg-green-700"
                   >

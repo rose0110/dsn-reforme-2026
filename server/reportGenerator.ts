@@ -19,7 +19,7 @@ interface EntrepriseInfo {
   nicSiege: string | null;
   siret: string | null;
   raisonSociale: string | null;
-  codeAPE: string | null;
+  codeApe: string | null;
   adresse: {
     voie: string | null;
     complement: string | null;
